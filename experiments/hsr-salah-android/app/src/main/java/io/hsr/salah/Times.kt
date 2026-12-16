@@ -48,7 +48,7 @@ object Times {
                 connectTimeout = 12000
                 readTimeout = 12000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "HSR-Salah-Android/1.1.1")
+                setRequestProperty("User-Agent", "HSR-Salah-Android/1.3.0")
             }
             try {
                 val status = conn.responseCode
@@ -141,6 +141,7 @@ object Times {
         refreshExecutor.execute {
             val status = refresh(app, force)
             Scheduler.scheduleAll(app)
+            PrayerWidget.updateAll(app)
             onDone?.invoke(status)
         }
     }

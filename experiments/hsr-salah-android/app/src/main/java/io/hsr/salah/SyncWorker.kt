@@ -19,6 +19,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             val info = Times.refresh(applicationContext)
             Scheduler.scheduleAll(applicationContext)
+            PrayerWidget.updateAll(applicationContext)
             if (info.startsWith("Offline/cache")) Result.retry() else Result.success()
         } catch (_: Exception) { Result.retry() }
     }

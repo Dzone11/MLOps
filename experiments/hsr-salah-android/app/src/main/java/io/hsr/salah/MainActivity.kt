@@ -2,6 +2,7 @@ package io.hsr.salah
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -11,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -47,6 +49,9 @@ class MainActivity : Activity() {
 
     private var tab = Tab.TODAY
     private var advancedExpanded = false
+    private var monthMode = false
+    private var calendarOffset = 0L
+    private var selectedDate: LocalDate? = null
     private var statusLine = ""
     private var heroPrayer: TextView? = null
     private var heroCountdown: TextView? = null
@@ -62,6 +67,8 @@ class MainActivity : Activity() {
     private val dark: Boolean
         get() {
             val preferences = Times.prefs(this)
+            if (preferences.getString("ui_theme", "system") == "dark") return true
+            if (preferences.getString("ui_theme", "system") == "light") return false
             if (preferences.contains("ui_dark")) return preferences.getBoolean("ui_dark", false)
             return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -69,13 +76,13 @@ class MainActivity : Activity() {
 
     private val palette: Palette
         get() = if (dark) Palette(
-            Color.rgb(11, 16, 22), Color.rgb(22, 30, 38), Color.rgb(31, 43, 50),
-            Color.rgb(247, 249, 250), Color.rgb(169, 186, 194), Color.rgb(48, 64, 74),
-            Color.rgb(106, 225, 158), Color.rgb(18, 47, 60), Color.rgb(7, 24, 36)
+            Color.rgb(0, 27, 20), Color.rgb(8, 47, 35), Color.rgb(16, 81, 59),
+            Color.rgb(248, 255, 251), Color.rgb(178, 216, 196), Color.rgb(37, 91, 68),
+            Color.rgb(61, 227, 111), Color.rgb(1, 91, 55), Color.rgb(0, 35, 27)
         ) else Palette(
-            Color.rgb(246, 248, 247), Color.WHITE, Color.rgb(235, 244, 240),
-            Color.rgb(21, 35, 41), Color.rgb(104, 124, 129), Color.rgb(223, 231, 229),
-            Color.rgb(20, 121, 78), Color.rgb(69, 129, 132), Color.rgb(19, 63, 77)
+            Color.rgb(234, 247, 239), Color.WHITE, Color.rgb(217, 243, 226),
+            Color.rgb(17, 60, 43), Color.rgb(69, 106, 87), Color.rgb(196, 224, 206),
+            Color.rgb(0, 135, 72), Color.rgb(0, 126, 77), Color.rgb(0, 61, 40)
         )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -163,8 +170,10 @@ class MainActivity : Activity() {
             Tab.WEEK -> renderWeek(body)
             Tab.SETTINGS -> renderSettings(body)
         }
-        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(82)))
+        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(80)))
         setContentView(root)
+        root.alpha = 0.90f
+        root.animate().alpha(1f).setDuration(150L).start()
         updateCountdown()
     }
 
@@ -240,6 +249,7 @@ class MainActivity : Activity() {
             val upcoming = nextPrayer()?.first
             Times.prayers.forEachIndexed { index, prayer ->
                 val isNext = prayer == upcoming
+                val isPast = try { LocalTime.parse(timings.optString(prayer)).isBefore(LocalTime.now(Times.zone)) } catch (_: Exception) { false }
                 val line = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -248,9 +258,11 @@ class MainActivity : Activity() {
                     background = rounded(if (isNext) p.subtleSurface else p.surface, 15)
                 }
                 val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                add(left, label(prayer, 16, if (isNext) p.accent else p.foreground, isNext))
+                add(left, label(prayer, 16, if (isNext) p.accent else if (isPast) p.secondary else p.foreground, isNext))
                 if (isNext) {
                     add(left, label("NEXT PRAYER", 10, p.accent, true), 2)
+                } else if (isPast) {
+                    add(left, label("COMPLETED TIME", 10, p.secondary), 2)
                 }
                 line.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
                 line.addView(label(displayTime(timings.optString(prayer)), 16,
@@ -260,6 +272,7 @@ class MainActivity : Activity() {
         }
         add(body, schedule, bottom = 15)
         add(body, dataCard())
+        add(body, label("Times are calculated, not verified mosque Adhan or iqamah times.", 12, p.secondary), 13)
     }
 
 
@@ -290,6 +303,7 @@ class MainActivity : Activity() {
             Instant.ofEpochMilli(synced).atZone(Times.zone)
                 .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)) + " IST"
         add(source, label("Last updated: $updated", 12, p.secondary), 13)
+        add(source, label(if (Times.cached(this, LocalDate.now(Times.zone)) != null) "Available offline · saved timetable" else "No offline timetable for today", 12, p.accent), 5)
         add(source, label("Prayer starts are estimates, not mosque-confirmed Adhan times.",
             12, p.secondary), 5)
         if (statusLine.isNotBlank()) {
@@ -299,44 +313,106 @@ class MainActivity : Activity() {
     }
 
 
+
     private fun renderWeek(body: LinearLayout) {
         val p = palette
-        heading(body, "Prayer calendar", "Next seven days  ·  Bengaluru IST")
-        val today = LocalDate.now(Times.zone)
-        for (d in 0L..6L) {
-            val day = today.plusDays(d)
-            val item = card()
-            val header = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+        heading(body, "Prayer calendar", "Bengaluru · calculated start times")
+        val switcher = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        for (option in listOf(false, true)) {
+            val chosen = monthMode == option
+            val pill = label(if (option) "Month" else "Week", 14,
+                if (chosen) Color.WHITE else p.secondary, chosen).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                background = rounded(if (chosen) p.accent else p.surface, 16, if (chosen) null else p.outline)
+                setOnClickListener { monthMode = option; calendarOffset = 0; selectedDate = null; render() }
+                isClickable = true; isFocusable = true
             }
-            val dayTitle = (if (d == 0L) "Today  ·  " else "") +
-                day.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))
-            header.addView(label(dayTitle, 16, p.foreground, true),
-                LinearLayout.LayoutParams(0, -2, 1f))
-            add(header, label("5 PRAYERS", 10, p.secondary, true))
-            add(item, header, bottom = 12)
-            val cached = Times.cached(this, day)
-            if (cached == null) {
-                add(item, label("Timetable not downloaded", 13, p.secondary))
-            } else {
-                Times.prayers.forEachIndexed { index, prayer ->
-                    val line = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        minimumHeight = dp(31)
-                    }
-                    line.addView(label(prayer, 14, p.secondary),
-                        LinearLayout.LayoutParams(0, -2, 1f))
-                    line.addView(label(displayTime(cached.optString(prayer)),
-                        14, p.foreground, true))
-                    add(item, line, if (index == 0) 0 else 3)
-                }
-            }
-            add(body, item, bottom = 12)
+            switcher.addView(pill, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
         }
-        add(body, label("Times are calculated using AlAdhan. Confirm local mosque prayer times independently.",
-            12, p.secondary), 5)
+        add(body, switcher, bottom = 12)
+        val today = LocalDate.now(Times.zone)
+        val start = if (monthMode) today.withDayOfMonth(1).plusMonths(calendarOffset) else today.plusWeeks(calendarOffset)
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val prev = label("‹", 27, p.accent, true).apply {
+            gravity = Gravity.CENTER; contentDescription = "Previous period"; minimumWidth = dp(48); minimumHeight = dp(48)
+            setOnClickListener { calendarOffset--; selectedDate = null; render() }
+        }
+        val next = label("›", 27, p.accent, true).apply {
+            gravity = Gravity.CENTER; contentDescription = "Next period"; minimumWidth = dp(48); minimumHeight = dp(48)
+            setOnClickListener { calendarOffset++; selectedDate = null; render() }
+        }
+        titleRow.addView(prev)
+        titleRow.addView(label(start.format(DateTimeFormatter.ofPattern(if (monthMode) "MMMM yyyy" else "d MMM yyyy", Locale.ENGLISH)),
+            17, p.foreground, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(next)
+        add(body, titleRow, bottom = 12)
+        val reset = label("Today", 13, p.accent, true).apply {
+            gravity = Gravity.CENTER; minimumHeight = dp(48); setOnClickListener {
+                calendarOffset = 0; selectedDate = null; render()
+            }
+        }
+        add(body, reset, bottom = 8)
+        if (monthMode) {
+            val first = start.withDayOfMonth(1)
+            val leading = first.dayOfWeek.value - 1
+            val days = first.lengthOfMonth()
+            val grid = card().apply { setPadding(dp(8), dp(8), dp(8), dp(8)) }
+            val names = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (name in listOf("M", "T", "W", "T", "F", "S", "S")) {
+                names.addView(label(name, 12, p.secondary, true).apply { gravity = Gravity.CENTER },
+                    LinearLayout.LayoutParams(0, dp(35), 1f))
+            }
+            add(grid, names)
+            for (week in 0 until (leading + days + 6) / 7) {
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (column in 0..6) {
+                    val dayNum = week * 7 + column - leading + 1
+                    val date = if (dayNum in 1..days) first.withDayOfMonth(dayNum) else null
+                    val selected = date == (selectedDate ?: today)
+                    val available = date != null && Times.cached(this, date) != null
+                    val cell = label(if (date == null) "" else "$dayNum" + if (available) " •" else "", 13,
+                        if (selected) Color.WHITE else if (available) p.foreground else p.secondary, selected).apply {
+                        gravity = Gravity.CENTER
+                        minimumHeight = dp(50)
+                        background = rounded(if (selected) p.accent else p.surface, 12)
+                        if (date != null) {
+                            isClickable = true; isFocusable = true
+                            contentDescription = date.toString() + if (available) ", cached" else ", not cached"
+                            setOnClickListener { selectedDate = date; render() }
+                        }
+                    }
+                    line.addView(cell, LinearLayout.LayoutParams(0, dp(50), 1f))
+                }
+                add(grid, line)
+            }
+            add(body, grid, bottom = 12)
+            renderDayCard(body, selectedDate ?: if (today.month == first.month && today.year == first.year) today else first)
+        } else {
+            for (d in 0L..6L) renderDayCard(body, start.plusDays(d))
+        }
+        add(body, label("Calendar shows locally cached days. Unavailable dates require a sync. AlAdhan times are not mosque-confirmed.", 12, p.secondary), 8)
+        add(body, label("Refresh calendar", 14, p.accent, true).apply {
+            gravity = Gravity.CENTER; minimumHeight = dp(52)
+            background = rounded(p.subtleSurface, 15)
+            setOnClickListener { refresh(true) }
+        }, 12)
+    }
+
+    private fun renderDayCard(body: LinearLayout, day: LocalDate) {
+        val p = palette
+        val item = card()
+        val title = day.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))
+        add(item, label(title, 16, p.foreground, true), bottom = 10)
+        val timings = Times.cached(this, day)
+        if (timings == null) add(item, label("Not cached · connect to internet and refresh", 13, p.secondary))
+        else Times.prayers.forEach { prayer ->
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(35) }
+            line.addView(label(prayer, 14, p.secondary), LinearLayout.LayoutParams(0, -2, 1f))
+            line.addView(label(displayTime(timings.optString(prayer)), 14, p.foreground, true))
+            add(item, line, 2)
+        }
+        add(body, item, bottom = 12)
     }
 
     private fun renderSettings(body: LinearLayout) {
@@ -344,17 +420,23 @@ class MainActivity : Activity() {
         heading(body, "Settings", "Make HSR Salah yours")
         val preferences = card()
         add(preferences, label("APPEARANCE", 12, p.secondary, true), bottom = 13)
-        val theme = Switch(this).apply {
-            text = "Dark mode"
-            textSize = 16f
-            setTextColor(p.foreground)
-            isChecked = dark
-            setOnCheckedChangeListener { _, selected ->
-                Times.prefs(this@MainActivity).edit().putBoolean("ui_dark", selected).apply()
-                render()
+        val themes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (mode in listOf("light", "dark", "system")) {
+            val selected = Times.prefs(this).getString("ui_theme", "system") == mode
+            val chip = label(mode.replaceFirstChar { it.uppercase() }, 14,
+                if (selected) Color.WHITE else p.foreground, selected).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                background = rounded(if (selected) p.accent else p.subtleSurface, 14)
+                isClickable = true; isFocusable = true
+                setOnClickListener {
+                    Times.prefs(this@MainActivity).edit().putString("ui_theme", mode).remove("ui_dark").apply()
+                    render()
+                }
             }
+            themes.addView(chip, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(7) })
         }
-        add(preferences, theme, bottom = 11)
+        add(preferences, themes, bottom = 11)
         add(preferences, label("Light and dark themes designed for easy reading.",
             12, p.secondary))
         add(body, preferences, bottom = 12)
@@ -373,6 +455,21 @@ class MainActivity : Activity() {
             }
         }
         add(reminders, enabled)
+        add(reminders, label("Choose which prayers send reminders", 13, p.secondary), 12, 6)
+        Times.prayers.forEach { prayer ->
+            val toggle = Switch(this).apply {
+                text = prayer
+                textSize = 15f
+                setTextColor(p.foreground)
+                minimumHeight = dp(48)
+                isChecked = Times.prefs(this@MainActivity).getBoolean("notify_$prayer", true)
+                setOnCheckedChangeListener { _, checked ->
+                    Times.prefs(this@MainActivity).edit().putBoolean("notify_$prayer", checked).apply()
+                    Scheduler.scheduleAll(this@MainActivity)
+                }
+            }
+            add(reminders, toggle)
+        }
         val leadOptions = listOf(5, 10, 15, 20, 30)
         actionRow(reminders, "Remind me before prayer",
             Times.lead(this).toString() + " minutes") {
@@ -392,6 +489,7 @@ class MainActivity : Activity() {
             12, p.secondary
         ), top = 10)
         add(body, reminders, bottom = 12)
+        add(body, label("For reliable reminders, allow notifications and precise alarms, and avoid restricting HSR Salah in battery settings.", 12, p.secondary), 2, 12)
 
         val advanced = card()
         actionRow(advanced, "Advanced prayer settings",
@@ -427,6 +525,7 @@ class MainActivity : Activity() {
             "Prayer times are calculated and may differ from Madeena Masjid's Adhan.",
             12, p.secondary), 13)
         add(body, privacy)
+        add(body, label("HSR Salah v1.3 · calculated times are not verified Adhan or iqamah. Keep your phone clock and timezone automatic.", 12, p.secondary), 16)
     }
 
     private fun actionRow(parent: LinearLayout, title: String, value: String, onTap: () -> Unit) {
@@ -434,7 +533,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(13), 0, dp(13))
-            minimumHeight = dp(54)
+            minimumHeight = dp(56)
             isClickable = true
             isFocusable = true
             contentDescription = title + ", " + value

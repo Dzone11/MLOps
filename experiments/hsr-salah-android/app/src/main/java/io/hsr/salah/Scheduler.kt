@@ -68,6 +68,7 @@ object Scheduler {
             val day = today.plusDays(delta)
             val cached = Times.cached(ctx, day) ?: continue
             for (i in Times.prayers.indices) {
+                if (!Times.prefs(ctx).getBoolean("notify_${Times.prayers[i]}", true)) continue
                 val text = cached.optString(Times.prayers[i])
                 val time = try { LocalTime.parse(text) } catch (_: Exception) { continue }
                 val alarmTime = ZonedDateTime.of(day, time, Times.zone).minusMinutes(Times.lead(ctx).toLong()).toInstant().toEpochMilli()
@@ -116,6 +117,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val prayer = intent.getStringExtra("prayer") ?: return
         val lead = intent.getIntExtra("lead", 10)
         if (lead != Times.lead(context)) return
+        if (!Times.prefs(context).getBoolean("notify_$prayer", true)) return
         Scheduler.notify(context, "$prayer in $lead minutes",
             "HSR Layout • calculated prayer start, not mosque-confirmed Adhan", (day + prayer).hashCode())
     }

@@ -52,3 +52,10 @@ The v1.1 app failed to display times when AlAdhan returned an HTTP 302, because 
 The v1.2.0 preview retains the working v1.1.1 timetable network handler and notifications. It upgrades the Today hero with a start-time label, clearer five-prayer daily list and next-prayer highlight, a refined seven-day calendar, larger section headings, and selected bottom navigation pills. The existing Settings and theme toggle remain available.
 
 **New APK:** Download a successful v1.2.0 build from the GitHub Actions workflow on the temporary branch; use the artifact `HSR-Salah-v1.2-Layout-Preview-Debug-APK`, extract the ZIP, then install `HSR-Salah-v1.2-layout-preview-debug.apk`. On-device visual confirmation is still required; do not merge to main until approved.
+
+
+## HSR Salah v1.3 — full usability update
+
+This version keeps the v1.1.1 HTTPS redirect and cache fix while adding the deep emerald/mint visual theme, updated daily dashboard with past/upcoming prayer distinction, week/month calendar with date selection and cache status, per-prayer notification switches, light/dark/system theme modes, more accessible 48dp touch targets, subtle view transitions, and a home-screen widget that reads locally cached prayer times. Widget updates are scheduled through Android's widget framework and sync lifecycle, so the widget is informational rather than a second reliable alarm system.
+
+**Artifact:** HSR-Salah-v1.3-Emerald-Upgrade-Debug-APK; unzip the artifact and install HSR-Salah-v1.3-emerald-upgrade-debug.apk from a successful build. Test the widget, each permission, and five reminders on a real Android device. Sources are still calculated AlAdhan prayer starts — not mosque-confirmed Adhan/iqamah times. The new design does not add a mosque timetable integration or independent security penetration test. Keep the app on this isolated experimental branch; do not merge into MLOps main without an explicit approval after device validation.
