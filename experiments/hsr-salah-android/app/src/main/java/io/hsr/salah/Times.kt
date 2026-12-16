@@ -1,0 +1,92 @@
+package io.hsr.salah
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executors
+
+object Times {
+    val zone: ZoneId = ZoneId.of("Asia/Kolkata")
+    val prayers = listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
+    private val dateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-uuuu")
+    private const val PREFS = "hsr_salah"
+    private const val LAT = "12.912"
+    private const val LON = "77.639"
+    private val refreshExecutor = Executors.newSingleThreadExecutor()
+
+    fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun lead(ctx: Context) = prefs(ctx).getInt("lead", 10)
+    fun method(ctx: Context) = prefs(ctx).getInt("method", 1)
+    fun school(ctx: Context) = prefs(ctx).getInt("school", 1)
+    fun enabled(ctx: Context) = prefs(ctx).getBoolean("enabled", false)
+    fun configKey(ctx: Context): String = "m${method(ctx)}_s${school(ctx)}"
+
+    fun cached(ctx: Context, day: LocalDate): JSONObject? {
+        val raw = prefs(ctx).getString("date_${configKey(ctx)}_$day", null) ?: return null
+        return try { JSONObject(raw) } catch (_: Exception) { null }
+    }
+
+    private fun fetchMonth(ctx: Context, monthDay: LocalDate): Int {
+        val month = monthDay.monthValue
+        val year = monthDay.year
+        val url = URL("https://api.aladhan.com/v1/calendar?latitude=$LAT&longitude=$LON&month=$month&year=$year&method=${method(ctx)}&school=${school(ctx)}&timezonestring=Asia%2FKolkata")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 9000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            require(conn.responseCode == 200) { "HTTP ${conn.responseCode}" }
+            val content = conn.inputStream.bufferedReader().use { it.readText() }
+            val obj = JSONObject(content)
+            require(obj.optInt("code") == 200) { "Prayer service returned an error" }
+            val data: JSONArray = obj.getJSONArray("data")
+            var count = 0
+            val edit = prefs(ctx).edit()
+            for (i in 0 until data.length()) {
+                val row = data.getJSONObject(i)
+                val dateText = row.getJSONObject("date").getJSONObject("gregorian").getString("date")
+                val date = try { LocalDate.parse(dateText, dateFmt) } catch (_: Exception) { continue }
+                if (date.monthValue != month || date.year != year) continue
+                val t = row.getJSONObject("timings")
+                val times = JSONObject()
+                var valid = true
+                for (p in prayers) {
+                    val time = Regex("^\\d{2}:\\d{2}").find(t.optString(p, ""))?.value
+                    if (time == null) { valid = false; break }
+                    times.put(p, time)
+                }
+                if (valid) { edit.putString("date_${configKey(ctx)}_$date", times.toString()); count++ }
+            }
+            require(count >= 25) { "Incomplete monthly timetable" }
+            edit.putLong("last_sync", System.currentTimeMillis()).apply()
+            return count
+        } finally { conn.disconnect() }
+    }
+
+    fun refresh(ctx: Context): String {
+        val today = LocalDate.now(zone)
+        val next = today.plusDays(13)
+        val months = listOf(today.withDayOfMonth(1), next.withDayOfMonth(1)).distinct()
+        val problems = mutableListOf<String>()
+        for (month in months) try { fetchMonth(ctx, month) } catch (e: Exception) {
+            problems.add("${month.month.name.lowercase().replaceFirstChar { it.uppercase() }}: ${e.message}")
+        }
+        return if (problems.isEmpty()) "Calendar refreshed for ${months.size} month(s)"
+               else "Offline/cache mode: ${problems.joinToString("; ")}"
+    }
+
+    fun refreshAsync(ctx: Context, onDone: ((String) -> Unit)? = null) {
+        val app = ctx.applicationContext
+        refreshExecutor.execute {
+            val status = refresh(app)
+            Scheduler.scheduleAll(app)
+            onDone?.invoke(status)
+        }
+    }
