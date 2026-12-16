@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var statusLine = ""
     private var heroPrayer: TextView? = null
     private var heroCountdown: TextView? = null
+    private var heroStartTime: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
     private val countdownTick = object : Runnable {
         override fun run() {
@@ -153,7 +154,7 @@ class MainActivity : Activity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(23), dp(20), dp(22))
+            setPadding(dp(20), dp(21), dp(20), dp(28))
         }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -162,135 +163,180 @@ class MainActivity : Activity() {
             Tab.WEEK -> renderWeek(body)
             Tab.SETTINGS -> renderSettings(body)
         }
-        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(75)))
+        root.addView(bottomNavigation(), LinearLayout.LayoutParams(-1, dp(82)))
         setContentView(root)
         updateCountdown()
     }
 
+
     private fun heading(parent: LinearLayout, title: String, subtitle: String) {
+        val p = palette
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        add(column, label(title, 28, palette.foreground, true))
-        add(column, label(subtitle, 12, palette.secondary), 3)
+        add(column, label(title, 30, p.foreground, true))
+        add(column, label(subtitle, 13, p.secondary), 3)
         row.addView(column, LinearLayout.LayoutParams(0, -2, 1f))
         if (tab == Tab.TODAY) {
-            val action = label("⚙", 25, palette.foreground).apply {
+            val action = label("⚙", 23, p.foreground).apply {
                 gravity = Gravity.CENTER
-                contentDescription = "Open settings"
-                background = rounded(palette.surface, 15, palette.outline)
+                contentDescription = "Open HSR Salah settings"
+                background = rounded(p.surface, 16, p.outline)
+                isClickable = true
+                isFocusable = true
                 setOnClickListener { tab = Tab.SETTINGS; render() }
             }
             row.addView(action, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        add(parent, row, bottom = 23)
+        add(parent, row, bottom = 22)
     }
+
 
     private fun renderToday(body: LinearLayout) {
         val p = palette
-        heading(body, "HSR Salah", "HSR Layout, Bengaluru · IST")
+        val today = LocalDate.now(Times.zone)
+        heading(body, "HSR Salah", "Sector 7, Bengaluru  ·  IST")
+
         val hero = FrameLayout(this).apply {
-            minimumHeight = dp(184)
+            minimumHeight = dp(208)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(p.heroTop, p.heroBottom)
-            ).apply { cornerRadius = dp(25).toFloat() }
+            ).apply { cornerRadius = dp(27).toFloat() }
             clipToOutline = true
         }
         hero.addView(MosqueScene(this, p.accent), FrameLayout.LayoutParams(-1, -1))
         val heroContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
+            setPadding(dp(24), dp(25), dp(24), dp(24))
         }
-        add(heroContent, label("NEXT PRAYER", 12, Color.rgb(215, 239, 231), true))
-        heroPrayer = label("—", 36, Color.WHITE, true)
-        add(heroContent, heroPrayer!!, 8)
-        heroCountdown = label("Waiting for timetable", 17, Color.WHITE)
+        add(heroContent, label("UP NEXT", 12, Color.rgb(210, 237, 226), true))
+        heroPrayer = label("—", 38, Color.WHITE, true)
+        add(heroContent, heroPrayer!!, 7)
+        heroCountdown = label("Loading prayer times", 21, Color.WHITE, true)
         add(heroContent, heroCountdown!!, 3)
-        add(heroContent, label("Calculated prayer start · AlAdhan", 11, Color.rgb(216, 239, 234)), 20)
+        heroStartTime = label("Prayer time unavailable", 13, Color.rgb(214, 236, 230))
+        add(heroContent, heroStartTime!!, 8)
         hero.addView(heroContent, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
-        add(body, hero, bottom = 17)
+        add(body, hero, bottom = 23)
 
-        val today = LocalDate.now(Times.zone)
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        add(section, label("Today's prayers", 20, p.foreground, true))
+        add(section, label(today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)),
+            13, p.secondary), 3)
+        add(body, section, bottom = 13)
+
         val schedule = card()
-        add(schedule, label(today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH)),
-            14, p.foreground, true), bottom = 11)
+        schedule.setPadding(dp(10), dp(10), dp(10), dp(10))
         val timings = Times.cached(this, today)
         if (timings == null) {
-            add(schedule, label("No timetable cached yet. Connect to the internet and refresh.",
-                14, p.secondary), 10, 9)
+            add(schedule, label("No timetable available. Use Refresh below to load prayer times.",
+                14, p.secondary).apply { setPadding(dp(9), dp(18), dp(9), dp(18)) })
         } else {
             val upcoming = nextPrayer()?.first
             Times.prayers.forEachIndexed { index, prayer ->
-                val raw = timings.optString(prayer)
-                val clock = displayTime(raw)
                 val isNext = prayer == upcoming
                 val line = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(13), dp(12), dp(13), dp(12))
-                    background = rounded(
-                        if (isNext) p.subtleSurface else p.surface, 13
-                    )
+                    minimumHeight = dp(59)
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    background = rounded(if (isNext) p.subtleSurface else p.surface, 15)
                 }
-                val name = label(prayer, 16, if (isNext) p.accent else p.foreground, isNext)
-                line.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-                line.addView(label(clock, 16, if (isNext) p.accent else p.foreground, isNext))
+                val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                add(left, label(prayer, 16, if (isNext) p.accent else p.foreground, isNext))
+                if (isNext) {
+                    add(left, label("NEXT PRAYER", 10, p.accent, true), 2)
+                }
+                line.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+                line.addView(label(displayTime(timings.optString(prayer)), 16,
+                    if (isNext) p.accent else p.foreground, true))
                 add(schedule, line, if (index == 0) 0 else 2)
             }
         }
-        add(body, schedule, bottom = 14)
-        add(body, dataCard(), bottom = 13)
-        if (statusLine.isNotBlank()) {
-            add(body, label(statusLine, 12, p.secondary))
-        }
+        add(body, schedule, bottom = 15)
+        add(body, dataCard())
     }
+
 
     private fun dataCard(): LinearLayout {
         val p = palette
         val source = card()
-        source.background = rounded(p.surface, 18, p.outline)
-        add(source, label("AlAdhan · free timetable API", 14, p.foreground, true))
-        val sync = Times.lastSync(this)
-        val updated = if (sync == 0L) "Not synced yet" else
-            Instant.ofEpochMilli(sync).atZone(Times.zone)
-                .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)) + " IST"
-        add(source, label("Updated: " + updated + " · calculated, not mosque-verified", 12, p.secondary), 4)
-        val refresh = label("Refresh timetable  ↻", 13, p.accent, true).apply {
-            setPadding(0, dp(10), 0, 0)
-            contentDescription = "Refresh timetable from AlAdhan"
+        val headingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val headingText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        add(headingText, label("Timetable source", 15, p.foreground, true))
+        add(headingText, label("AlAdhan · calculated times", 12, p.secondary), 3)
+        headingRow.addView(headingText, LinearLayout.LayoutParams(0, -2, 1f))
+        val refresh = label("Refresh ↻", 13, p.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(p.subtleSurface, 12)
+            contentDescription = "Refresh prayer timetable"
+            isClickable = true
+            isFocusable = true
             setOnClickListener { refresh(true) }
         }
-        add(source, refresh)
+        headingRow.addView(refresh)
+        add(source, headingRow)
+        val synced = Times.lastSync(this)
+        val updated = if (synced == 0L) "Not yet synced" else
+            Instant.ofEpochMilli(synced).atZone(Times.zone)
+                .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)) + " IST"
+        add(source, label("Last updated: $updated", 12, p.secondary), 13)
+        add(source, label("Prayer starts are estimates, not mosque-confirmed Adhan times.",
+            12, p.secondary), 5)
+        if (statusLine.isNotBlank()) {
+            add(source, label(statusLine, 12, p.accent), 8)
+        }
         return source
     }
 
+
     private fun renderWeek(body: LinearLayout) {
         val p = palette
-        heading(body, "Week ahead", "Seven days · Bengaluru IST")
-        add(body, label("Times from your locally cached AlAdhan timetable.",
-            13, p.secondary), bottom = 15)
+        heading(body, "Prayer calendar", "Next seven days  ·  Bengaluru IST")
         val today = LocalDate.now(Times.zone)
         for (d in 0L..6L) {
             val day = today.plusDays(d)
             val item = card()
-            add(item, label(day.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)),
-                16, p.foreground, true), bottom = 12)
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val dayTitle = (if (d == 0L) "Today  ·  " else "") +
+                day.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))
+            header.addView(label(dayTitle, 16, p.foreground, true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            add(header, label("5 PRAYERS", 10, p.secondary, true))
+            add(item, header, bottom = 12)
             val cached = Times.cached(this, day)
             if (cached == null) {
-                add(item, label("Calendar not downloaded", 13, p.secondary))
+                add(item, label("Timetable not downloaded", 13, p.secondary))
             } else {
-                Times.prayers.forEach { prayer ->
-                    val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    line.addView(label(prayer, 13, p.secondary), LinearLayout.LayoutParams(0, -2, 1f))
-                    line.addView(label(displayTime(cached.optString(prayer)), 13, p.foreground))
-                    add(item, line, 5)
+                Times.prayers.forEachIndexed { index, prayer ->
+                    val line = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(31)
+                    }
+                    line.addView(label(prayer, 14, p.secondary),
+                        LinearLayout.LayoutParams(0, -2, 1f))
+                    line.addView(label(displayTime(cached.optString(prayer)),
+                        14, p.foreground, true))
+                    add(item, line, if (index == 0) 0 else 3)
                 }
             }
-            add(body, item, bottom = 11)
+            add(body, item, bottom = 12)
         }
+        add(body, label("Times are calculated using AlAdhan. Confirm local mosque prayer times independently.",
+            12, p.secondary), 5)
     }
 
     private fun renderSettings(body: LinearLayout) {
@@ -399,12 +445,13 @@ class MainActivity : Activity() {
         add(parent, row)
     }
 
+
     private fun bottomNavigation(): LinearLayout {
         val p = palette
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(7), dp(10), dp(8))
+            setPadding(dp(14), dp(8), dp(14), dp(10))
             background = rounded(p.surface, 0, p.outline)
         }
         val tabs = listOf(
@@ -417,21 +464,33 @@ class MainActivity : Activity() {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                contentDescription = entry.third
+                setPadding(0, dp(6), 0, dp(6))
+                minimumHeight = dp(54)
+                background = rounded(if (selected) p.subtleSurface else p.surface, 17)
+                contentDescription = entry.third + (if (selected) " tab, selected" else " tab")
+                isSelected = selected
                 isFocusable = true
                 isClickable = true
                 setOnClickListener { tab = entry.first; render() }
             }
-            add(col, label(entry.second, 23, if (selected) p.accent else p.secondary, selected)
-                .apply { gravity = Gravity.CENTER })
-            add(col, label(entry.third, 11, if (selected) p.accent else p.secondary, selected)
-                .apply { gravity = Gravity.CENTER }, 3)
-            bar.addView(col, LinearLayout.LayoutParams(0, -1, 1f))
+            add(col, label(entry.second, 21,
+                if (selected) p.accent else p.secondary, selected).apply {
+                gravity = Gravity.CENTER
+            })
+            add(col, label(entry.third, 12,
+                if (selected) p.accent else p.secondary, selected).apply {
+                gravity = Gravity.CENTER
+            }, 1)
+            bar.addView(col, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            })
         }
         return bar
     }
 
-    private fun nextPrayer(): Pair<String, Long>? {
+
+    private fun nextPrayer(): Triple<String, Long, LocalTime>? {
         val now = ZonedDateTime.now(Times.zone)
         for (offset in 0L..1L) {
             val day = now.toLocalDate().plusDays(offset)
@@ -442,7 +501,7 @@ class MainActivity : Activity() {
                 } catch (_: Exception) { continue }
                 val target = ZonedDateTime.of(day, time, Times.zone)
                 val remaining = Duration.between(now, target).seconds
-                if (remaining >= 0) return prayer to remaining
+                if (remaining >= 0) return Triple(prayer, remaining, time)
             }
         }
         return null
@@ -452,11 +511,15 @@ class MainActivity : Activity() {
         val upcoming = nextPrayer()
         heroPrayer?.text = upcoming?.first ?: "No timetable"
         val seconds = upcoming?.second
-        heroCountdown?.text = if (seconds == null) "Refresh to get prayer times" else {
+        heroCountdown?.text = if (seconds == null) "Refresh to load times" else {
             val hours = seconds / 3600
             val minutes = (seconds % 3600) / 60
-            if (hours > 0) "in " + hours + "h " + minutes + "m" else "in " + minutes + " min"
+            if (hours > 0) "In " + hours + "h " + minutes + "m" else "In " + minutes + " min"
         }
+        heroStartTime?.text = upcoming?.third?.format(
+            DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+        )?.let { "Prayer begins at $it  ·  IST" }
+            ?: "Calculated prayer starts · AlAdhan"
     }
 
     private fun displayTime(raw: String): String = try {

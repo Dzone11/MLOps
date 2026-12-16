@@ -45,3 +45,10 @@ The APK will be at `HSR-Salah-APK/HSR-Salah-v1.1.1-timetable-fix-debug.apk`. Thi
 The v1.1 app failed to display times when AlAdhan returned an HTTP 302, because redirects were disabled. v1.1.1 follows up to three redirects, only to the same HTTPS AlAdhan API origin, and keeps timetable validation and local caching. The workflow now probes the live API and runs Android Lint before publishing a distinctly named debug APK.
 
 **Install only an APK from a successful v1.1.1 run.** Real-phone timetable retrieval and notifications must still be tested. The project remains isolated from main.
+
+
+## Version 1.2.0 — layout refresh (device review)
+
+The v1.2.0 preview retains the working v1.1.1 timetable network handler and notifications. It upgrades the Today hero with a start-time label, clearer five-prayer daily list and next-prayer highlight, a refined seven-day calendar, larger section headings, and selected bottom navigation pills. The existing Settings and theme toggle remain available.
+
+**New APK:** Download a successful v1.2.0 build from the GitHub Actions workflow on the temporary branch; use the artifact `HSR-Salah-v1.2-Layout-Preview-Debug-APK`, extract the ZIP, then install `HSR-Salah-v1.2-layout-preview-debug.apk`. On-device visual confirmation is still required; do not merge to main until approved.
