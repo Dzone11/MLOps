@@ -3,7 +3,8 @@ package io.hsr.salah
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
+import javax.net.ssl.HttpsURLConnection
+import java.time.LocalTime
 import java.net.URL
 import java.time.LocalDate
 import java.time.ZoneId
@@ -35,7 +36,9 @@ object Times {
         val month = monthDay.monthValue
         val year = monthDay.year
         val url = URL("https://api.aladhan.com/v1/calendar?latitude=$LAT&longitude=$LON&month=$month&year=$year&method=${method(ctx)}&school=${school(ctx)}&timezonestring=Asia%2FKolkata")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
+        require(url.protocol == "https" && url.host == "api.aladhan.com")
+        val conn = (url.openConnection() as HttpsURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "GET"
             connectTimeout = 9000
             readTimeout = 9000
@@ -43,7 +46,18 @@ object Times {
         }
         try {
             require(conn.responseCode == 200) { "HTTP ${conn.responseCode}" }
-            val content = conn.inputStream.bufferedReader().use { it.readText() }
+            val content = conn.inputStream.bufferedReader().use { reader ->
+                val limit = 512_000
+                val result = StringBuilder()
+                val buffer = CharArray(4096)
+                while (true) {
+                    val received = reader.read(buffer)
+                    if (received == -1) break
+                    require(result.length + received <= limit) { "Calendar response too large" }
+                    result.append(buffer, 0, received)
+                }
+                result.toString()
+            }
             val obj = JSONObject(content)
             require(obj.optInt("code") == 200) { "Prayer service returned an error" }
             val data: JSONArray = obj.getJSONArray("data")
@@ -58,9 +72,13 @@ object Times {
                 val times = JSONObject()
                 var valid = true
                 for (p in prayers) {
-                    val time = Regex("^\\d{2}:\\d{2}").find(t.optString(p, ""))?.value
+                    val time = Regex("^([01]\\d|2[0-3]):[0-5]\\d").find(t.optString(p, ""))?.value
                     if (time == null) { valid = false; break }
                     times.put(p, time)
+                }
+                if (valid) {
+                    val values = prayers.map { LocalTime.parse(times.getString(it)) }
+                    valid = values.zipWithNext().all { (a, b) -> a.isBefore(b) }
                 }
                 if (valid) { edit.putString("date_${configKey(ctx)}_$date", times.toString()); count++ }
             }
