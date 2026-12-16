@@ -102,7 +102,7 @@ object Scheduler {
             .setContentTitle(title).setContentText(message)
             .setAutoCancel(true).setContentIntent(open)
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
