@@ -12,17 +12,17 @@ The source is under experiments/hsr-salah-android on a temporary branch so that 
 
 **Latest builds:** https://github.com/Dzone11/MLOps/actions/workflows/hsr-salah-apk.yml (select the latest successful run on branch `hsr-salah-build-2026-12-16`)
 
-- In the build page, open **Summary**, scroll to **Artifacts**, and click **HSR-Salah-debug-APK** (latest run's artifact). GitHub downloads a ZIP archive, not a raw APK.
+- In the build page, open **Summary**, scroll to **Artifacts**, and click **HSR-Salah-v1.1.1-Timetable-Fix-Debug-APK** (on the new successful hotfix run). GitHub downloads a ZIP archive, not a raw APK.
 - Check your browser's downloads with **Ctrl+J** (Windows/Linux) or **Cmd+Option+L** (Chrome on macOS) if clicking appears to do nothing. Ensure you're signed into GitHub and permit the download if the browser blocks it.
-- Extract the ZIP and locate **app/build/outputs/apk/debug/app-debug.apk**. Transfer the APK to your Android phone and install it, allowing installation from that source when Android asks.
+- Extract the ZIP and locate **HSR-Salah-v1.1.1-timetable-fix-debug.apk**. Transfer the APK to your Android phone and install it, allowing installation from that source when Android asks.
 
 **Laptop fallback if the browser click does not download:** install [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, then run:
 
 ```bash
-gh run download --repo Dzone11/MLOps --name HSR-Salah-debug-APK --dir HSR-Salah-APK
+gh run download --repo Dzone11/MLOps --name HSR-Salah-v1.1.1-Timetable-Fix-Debug-APK --dir HSR-Salah-APK
 ```
 
-The APK will be at `HSR-Salah-APK/app/build/outputs/apk/debug/app-debug.apk`. This requires permission to access the repository Actions artifact. No access token should be shared with anyone.
+The APK will be at `HSR-Salah-APK/HSR-Salah-v1.1.1-timetable-fix-debug.apk`. This requires permission to access the repository Actions artifact. No access token should be shared with anyone.
 
 **Checks:** GitHub Actions compilation and package verification are required; this remains a **debug APK**, and runtime prayer reminders are not yet validated on a physical Android phone. This source branch is not merged into `main`. The downloadable artifact is due to expire January 15, 2027 unless re-built or published elsewhere.
 
@@ -38,3 +38,10 @@ The APK will be at `HSR-Salah-APK/app/build/outputs/apk/debug/app-debug.apk`. Th
 **Android installation note:** Debug APKs generated on separate GitHub runners may have different signing certificates. If the new APK says *App not installed* or *Update not compatible*, you may need to uninstall the old debug app before installing v1.1. This clears its locally cached timetable and preferences. Re-enable reminders and adjust your settings after reinstalling. For a production update path, use a persistent private release-signing key (never check it into a public repository).
 
 **Security:** Security hardening reduces risks but is not a guarantee that an Android app cannot be compromised. No physical-device penetration test or long-term alarm reliability test has been completed.
+
+
+## v1.1.1 Timetable fetch hotfix
+
+The v1.1 app failed to display times when AlAdhan returned an HTTP 302, because redirects were disabled. v1.1.1 follows up to three redirects, only to the same HTTPS AlAdhan API origin, and keeps timetable validation and local caching. The workflow now probes the live API and runs Android Lint before publishing a distinctly named debug APK.
+
+**Install only an APK from a successful v1.1.1 run.** Real-phone timetable retrieval and notifications must still be tested. The project remains isolated from main.

@@ -6,6 +6,7 @@ import org.json.JSONObject
 import javax.net.ssl.HttpsURLConnection
 import java.time.LocalTime
 import java.net.URL
+import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -32,60 +33,86 @@ object Times {
         return try { JSONObject(raw) } catch (_: Exception) { null }
     }
 
+    // Follow AlAdhan redirects, but never leave the HTTPS API origin.
+    private fun fetchCalendarJson(initial: URL): String {
+        var current = initial
+        repeat(4) { hop ->
+            require(current.protocol == "https" &&
+                current.host.equals("api.aladhan.com", ignoreCase = true) &&
+                (current.port == -1 || current.port == 443)) {
+                "Rejected unsafe calendar redirect"
+            }
+            val conn = (current.openConnection() as HttpsURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 12000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "HSR-Salah-Android/1.1.1")
+            }
+            try {
+                val status = conn.responseCode
+                if (status in listOf(301, 302, 303, 307, 308)) {
+                    require(hop < 3) { "Too many calendar redirects" }
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IOException("Calendar HTTP $status without Location")
+                    current = URL(current, location)
+                    return@repeat
+                }
+                require(status == 200) { "Calendar HTTP $status" }
+                return conn.inputStream.bufferedReader().use { reader ->
+                    val limit = 512_000
+                    val text = StringBuilder()
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        val n = reader.read(buffer)
+                        if (n == -1) break
+                        require(text.length + n <= limit) { "Calendar response too large" }
+                        text.append(buffer, 0, n)
+                    }
+                    text.toString()
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IOException("Too many calendar redirects")
+    }
+
     private fun fetchMonth(ctx: Context, monthDay: LocalDate): Int {
         val month = monthDay.monthValue
         val year = monthDay.year
         val url = URL("https://api.aladhan.com/v1/calendar?latitude=$LAT&longitude=$LON&month=$month&year=$year&method=${method(ctx)}&school=${school(ctx)}&timezonestring=Asia%2FKolkata")
         require(url.protocol == "https" && url.host == "api.aladhan.com")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            instanceFollowRedirects = false
-            requestMethod = "GET"
-            connectTimeout = 9000
-            readTimeout = 9000
-            setRequestProperty("Accept", "application/json")
+        val content = fetchCalendarJson(url)
+        val obj = JSONObject(content)
+        require(obj.optInt("code") == 200) { "Prayer service returned an error" }
+        val data: JSONArray = obj.getJSONArray("data")
+        var count = 0
+        val edit = prefs(ctx).edit()
+        for (i in 0 until data.length()) {
+            val row = data.getJSONObject(i)
+            val dateText = row.getJSONObject("date").getJSONObject("gregorian").getString("date")
+            val date = try { LocalDate.parse(dateText, dateFmt) } catch (_: Exception) { continue }
+            if (date.monthValue != month || date.year != year) continue
+            val t = row.getJSONObject("timings")
+            val times = JSONObject()
+            var valid = true
+            for (p in prayers) {
+                val time = Regex("^([01]\\d|2[0-3]):[0-5]\\d").find(t.optString(p, ""))?.value
+                if (time == null) { valid = false; break }
+                times.put(p, time)
+            }
+            if (valid) {
+                val values = prayers.map { LocalTime.parse(times.getString(it)) }
+                valid = values.zipWithNext().all { (a, b) -> a.isBefore(b) }
+            }
+            if (valid) { edit.putString("date_${configKey(ctx)}_$date", times.toString()); count++ }
         }
-        try {
-            require(conn.responseCode == 200) { "HTTP ${conn.responseCode}" }
-            val content = conn.inputStream.bufferedReader().use { reader ->
-                val limit = 512_000
-                val result = StringBuilder()
-                val buffer = CharArray(4096)
-                while (true) {
-                    val received = reader.read(buffer)
-                    if (received == -1) break
-                    require(result.length + received <= limit) { "Calendar response too large" }
-                    result.append(buffer, 0, received)
-                }
-                result.toString()
-            }
-            val obj = JSONObject(content)
-            require(obj.optInt("code") == 200) { "Prayer service returned an error" }
-            val data: JSONArray = obj.getJSONArray("data")
-            var count = 0
-            val edit = prefs(ctx).edit()
-            for (i in 0 until data.length()) {
-                val row = data.getJSONObject(i)
-                val dateText = row.getJSONObject("date").getJSONObject("gregorian").getString("date")
-                val date = try { LocalDate.parse(dateText, dateFmt) } catch (_: Exception) { continue }
-                if (date.monthValue != month || date.year != year) continue
-                val t = row.getJSONObject("timings")
-                val times = JSONObject()
-                var valid = true
-                for (p in prayers) {
-                    val time = Regex("^([01]\\d|2[0-3]):[0-5]\\d").find(t.optString(p, ""))?.value
-                    if (time == null) { valid = false; break }
-                    times.put(p, time)
-                }
-                if (valid) {
-                    val values = prayers.map { LocalTime.parse(times.getString(it)) }
-                    valid = values.zipWithNext().all { (a, b) -> a.isBefore(b) }
-                }
-                if (valid) { edit.putString("date_${configKey(ctx)}_$date", times.toString()); count++ }
-            }
-            require(count >= 25) { "Incomplete monthly timetable" }
-            edit.apply()
-            return count
-        } finally { conn.disconnect() }
+        require(count >= 25) { "Incomplete monthly timetable" }
+        edit.apply()
+        return count
+
     }
 
     // The AlAdhan public API is free and needs no key. Cache complete calendars
