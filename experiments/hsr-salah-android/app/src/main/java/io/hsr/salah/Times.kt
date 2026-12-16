@@ -83,27 +83,36 @@ object Times {
                 if (valid) { edit.putString("date_${configKey(ctx)}_$date", times.toString()); count++ }
             }
             require(count >= 25) { "Incomplete monthly timetable" }
-            edit.putLong("last_sync", System.currentTimeMillis()).apply()
+            edit.apply()
             return count
         } finally { conn.disconnect() }
     }
 
-    fun refresh(ctx: Context): String {
+    // The AlAdhan public API is free and needs no key. Cache complete calendars
+    // to avoid repeated downloads when Android launches or restarts the app.
+    fun lastSync(ctx: Context): Long = prefs(ctx).getLong("last_sync_${configKey(ctx)}", 0L)
+
+    fun refresh(ctx: Context, force: Boolean = false): String {
         val today = LocalDate.now(zone)
-        val next = today.plusDays(13)
-        val months = listOf(today.withDayOfMonth(1), next.withDayOfMonth(1)).distinct()
+        val end = today.plusDays(13)
+        val complete = (0L..13L).all { cached(ctx, today.plusDays(it)) != null }
+        val age = System.currentTimeMillis() - lastSync(ctx)
+        if (!force && complete && age in 0L..43_200_000L) return "Up to date · cached prayer calendar"
+        val months = listOf(today.withDayOfMonth(1), end.withDayOfMonth(1)).distinct()
         val problems = mutableListOf<String>()
         for (month in months) try { fetchMonth(ctx, month) } catch (e: Exception) {
             problems.add("${month.month.name.lowercase().replaceFirstChar { it.uppercase() }}: ${e.message}")
         }
-        return if (problems.isEmpty()) "Calendar refreshed for ${months.size} month(s)"
+        if (problems.isEmpty()) prefs(ctx).edit()
+            .putLong("last_sync_${configKey(ctx)}", System.currentTimeMillis()).apply()
+        return if (problems.isEmpty()) "Calendar updated · free AlAdhan API"
                else "Offline/cache mode: ${problems.joinToString("; ")}"
     }
 
-    fun refreshAsync(ctx: Context, onDone: ((String) -> Unit)? = null) {
+    fun refreshAsync(ctx: Context, force: Boolean = false, onDone: ((String) -> Unit)? = null) {
         val app = ctx.applicationContext
         refreshExecutor.execute {
-            val status = refresh(app)
+            val status = refresh(app, force)
             Scheduler.scheduleAll(app)
             onDone?.invoke(status)
         }
